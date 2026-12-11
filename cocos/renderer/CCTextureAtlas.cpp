@@ -635,7 +635,31 @@ void TextureAtlas::drawNumberOfQuads(ssize_t numberOfQuads, ssize_t start)
             // option 3: orphaning + glMapBuffer
             glBufferData(GL_ARRAY_BUFFER, sizeof(_quads[0]) * _capacity, nullptr, GL_DYNAMIC_DRAW);
             void *buf = glMapBuffer(GL_ARRAY_BUFFER, GL_WRITE_ONLY);
-            memcpy(buf, _quads, sizeof(_quads[0])* _totalQuads);
+            // Defensive bounds check: _totalQuads/_capacity/_quads can get
+            // out of sync with the glBufferData() allocation above if
+            // something resizes/frees this atlas's backing storage (e.g.
+            // Label::setString/FontAtlas changes) between that call and this
+            // memcpy -- normally impossible on a single GL thread, but this
+            // guards against any caller that mutates the atlas off the GL
+            // thread (observed crash signature: SIGSEGV in this memcpy,
+            // called from Label::onDraw). Clamp rather than trust
+            // _totalQuads so a stale/racy value can't overrun `buf`
+            // (sized for _capacity quads) or read past `_quads`.
+            if (buf != nullptr && _quads != nullptr)
+            {
+                ssize_t quadsToCopy = _totalQuads;
+                if (quadsToCopy > _capacity)
+                {
+                    CCLOGERROR("TextureAtlas::drawNumberOfQuads: _totalQuads (%zd) > _capacity (%zd); "
+                               "clamping copy to avoid buffer overrun -- this indicates the atlas was "
+                               "mutated off the GL thread.", (ssize_t)_totalQuads, (ssize_t)_capacity);
+                    quadsToCopy = _capacity;
+                }
+                if (quadsToCopy > 0)
+                {
+                    memcpy(buf, _quads, sizeof(_quads[0]) * quadsToCopy);
+                }
+            }
             glUnmapBuffer(GL_ARRAY_BUFFER);
             
             glBindBuffer(GL_ARRAY_BUFFER, 0);
